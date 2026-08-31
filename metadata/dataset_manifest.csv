@@ -1,0 +1,2 @@
+condition,file_name,n_samples,shape,dtype,sha256
+# Fill this manifest on the data host; raw and processed arrays are not redistributed.

@@ -1,0 +1,60 @@
+# Paderborn dataset (shared by globalnorm and legacy)
+
+This directory is the **single default location** for Paderborn bearing data used by both protocols. Do not commit raw `.mat` files or processed `.npy` arrays to git.
+
+| Subfolder | Contents |
+| --- | --- |
+| `raw/` | Official `.mat` files from the Paderborn data centre |
+| `processed/` | Generated `X.npy` / `y.npy` per operating condition (shared preprocessing) |
+| `cwru/` | Optional CWRU auxiliary benchmark (not required for the main paper sweep) |
+
+Preprocessing is identical for the primary (`globalnorm`) and supplementary (`legacy`) protocols. Normalization differs only during training. See the [repository README](../README.md) for the full experimental design.
+
+---
+
+## What it is
+
+University of Paderborn bearing damage data. This repository uses nine bearing codes mapped to nine fault classes under four operating conditions (cross-condition transfer tasks).
+
+**Paper / licence**
+
+- Lessmeier et al., PHM Europe 2016 — https://doi.org/10.36001/phme.2016.v3i1.1577
+- Licence: **CC BY-NC 4.0** (non-commercial research only)
+- Data centre: https://groups.uni-paderborn.de/kat/BearingDataCenter/
+
+---
+
+## Download and layout
+
+Download the authorized official files from the data centre. Extract each bearing archive so that `.mat` files live under `raw/<bearing>/`:
+
+```
+data/raw/
+├── K001/   N15_M07_F10_K001_1.mat  ...
+├── KI01/
+├── KA01/
+└── ...
+```
+
+Check coverage (either protocol works; paths resolve to this folder):
+
+```bash
+python main.py globalnorm check-data
+```
+
+Build processed arrays once; both protocols reuse them:
+
+```bash
+python main.py globalnorm preprocess
+```
+
+Each condition folder under `processed/` must contain `X.npy` and `y.npy` before running experiments.
+
+---
+
+## Notes
+
+- Raw data and processed arrays are **not** redistributed with this repository.
+- Preprocess **once**; run `globalnorm` and `legacy` against the same `processed/` arrays.
+- Training outputs still live separately under `globalnorm/results/` and `legacy_per_window/results/`.
+- Fill `metadata/dataset_manifest.csv` on the data host if you need file-level SHA256 records.

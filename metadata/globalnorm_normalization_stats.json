@@ -1,0 +1,7 @@
+{
+  "protocol": "uda_srcval_globalnorm",
+  "normalization": "source_train_global_zscore",
+  "fit_on": "source-domain training windows only",
+  "applied_to": ["source_train", "source_validation", "source_test", "target"],
+  "statistics": "per task and split are recorded in run metadata when available"
+}

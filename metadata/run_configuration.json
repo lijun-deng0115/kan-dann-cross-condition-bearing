@@ -1,0 +1,12 @@
+{
+  "protocols": {
+    "globalnorm": "uda_srcval_globalnorm",
+    "legacy": "uda_srcval_per_window"
+  },
+  "suite": "main_multisplit",
+  "reported_results": {
+    "globalnorm": "results/globalnorm/all_runs_main_multisplit.csv",
+    "legacy": "results/legacy/all_runs_main_multisplit.csv"
+  },
+  "data_policy": "Paderborn raw data and processed NPY arrays are not redistributed"
+}
