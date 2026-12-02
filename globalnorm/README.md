@@ -17,7 +17,14 @@ python -u scripts/run_record_grouped.py --suite main --tasks A --seeds 42 --meth
 nohup python -u scripts/run_record_grouped.py --suite main > record_main.log 2>&1 &
 nohup python -u scripts/run_record_grouped.py --suite factorial > record_factorial.log 2>&1 &
 python -u scripts/analyze_record_grouped.py
+python -u scripts/generate_revision_figures.py
 ```
+
+`generate_revision_figures.py` reads the completed record-grouped CSV tables and
+writes the main-results bar chart, controlled-factorial heatmap, and interaction
+forest plot to `results/paper_figures/`. Every figure is exported as a 600 dpi
+PNG and as a vector PDF. The heatmap uses one external shared colorbar so it
+cannot overlap task panels, row labels, or cell annotations.
 
 Re-run preprocessing first: revision runs require `record_id.npy` and `records.json` for every condition. Do not reuse old processed arrays that contain only `X.npy` and `y.npy`.
 
