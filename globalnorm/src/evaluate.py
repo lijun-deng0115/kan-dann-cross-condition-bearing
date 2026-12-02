@@ -36,12 +36,19 @@ def collect_preds(model, loader, device, mcd: bool = False):
 
 
 def compute_metrics(y_true, y_pred, num_classes: int) -> dict:
+    cm = confusion_matrix(y_true, y_pred, labels=list(range(num_classes)))
+    support = cm.sum(axis=1)
+    per_class_recall = np.divide(
+        np.diag(cm), support, out=np.zeros(num_classes, dtype=float), where=support > 0
+    )
     return {
         "accuracy": float(accuracy_score(y_true, y_pred)),
         "precision": float(precision_score(y_true, y_pred, average="macro", zero_division=0)),
         "recall": float(recall_score(y_true, y_pred, average="macro", zero_division=0)),
         "f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
-        "confusion": confusion_matrix(y_true, y_pred, labels=list(range(num_classes))).tolist(),
+        "confusion": cm.tolist(),
+        "per_class_recall": per_class_recall.tolist(),
+        "per_class_support": support.astype(int).tolist(),
     }
 
 

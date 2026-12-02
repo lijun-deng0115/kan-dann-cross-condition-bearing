@@ -139,7 +139,83 @@ def load_condition(processed_root: Path, condition: str):
     return X, y
 
 
-def compute_split_indices(task: str, split_seed: int, processed_root: Path | None = None) -> dict:
+def load_record_ids(processed_root: Path, condition: str) -> np.ndarray:
+    path = processed_root / condition / "record_id.npy"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"record-grouped splitting requires {path}. Re-run scripts/preprocess.py "
+            "with the revised preprocessing code before training."
+        )
+    return np.load(path, allow_pickle=False).astype(str)
+
+
+def _group_partition(
+    y: np.ndarray,
+    record_id: np.ndarray,
+    fractions: tuple[float, ...],
+    names: tuple[str, ...],
+    rng: np.random.Generator,
+) -> dict[str, np.ndarray]:
+    """Partition raw-record groups within each class; no record can cross subsets."""
+    if len(y) != len(record_id):
+        raise ValueError("record_id length does not match labels")
+    parts: dict[str, list[np.ndarray]] = {name: [] for name in names}
+    for c in np.unique(y):
+        class_idx = np.where(y == c)[0]
+        groups = np.unique(record_id[class_idx])
+        if len(groups) < len(names):
+            raise ValueError(
+                f"class={int(c)} has {len(groups)} raw records, but {len(names)} "
+                f"disjoint subsets are required: {names}"
+            )
+        groups = groups[rng.permutation(len(groups))]
+        raw_counts = np.asarray(fractions, dtype=float) * len(groups)
+        counts = np.maximum(1, np.floor(raw_counts).astype(int))
+        while counts.sum() > len(groups):
+            candidates = np.where(counts > 1)[0]
+            counts[candidates[np.argmax(counts[candidates] - raw_counts[candidates])]] -= 1
+        while counts.sum() < len(groups):
+            counts[np.argmax(raw_counts - counts)] += 1
+        start = 0
+        for name, count in zip(names, counts.tolist()):
+            selected = groups[start : start + count]
+            parts[name].append(class_idx[np.isin(record_id[class_idx], selected)])
+            start += count
+    return {name: np.concatenate(chunks).astype(np.int64) for name, chunks in parts.items()}
+
+
+def _record_group_audit(splits: dict, src_records: np.ndarray, tgt_records: np.ndarray) -> dict:
+    mapping = {
+        "source_train": ("source_train_idx", src_records),
+        "source_val": ("source_val_idx", src_records),
+        "target_labeled": ("target_labeled_idx", tgt_records),
+        "target_unlabeled": ("target_unlabeled_idx", tgt_records),
+        "target_test": ("target_test_idx", tgt_records),
+    }
+    groups = {
+        name: set(records[np.asarray(splits[key], dtype=np.int64)].tolist())
+        for name, (key, records) in mapping.items()
+    }
+    if groups["source_train"] & groups["source_val"]:
+        raise ValueError("raw source records cross train/validation subsets")
+    target_names = ("target_labeled", "target_unlabeled", "target_test")
+    for i, left in enumerate(target_names):
+        for right in target_names[i + 1 :]:
+            if groups[left] & groups[right]:
+                raise ValueError(f"raw target records cross subsets: {left}/{right}")
+    return {
+        "group_unit": "raw_measurement_record",
+        "record_overlap_detected": False,
+        "record_counts": {name: len(values) for name, values in groups.items()},
+    }
+
+
+def compute_split_indices(
+    task: str,
+    split_seed: int,
+    processed_root: Path | None = None,
+    split_strategy: str = "window_random",
+) -> dict:
     """Return index arrays for a task/split_seed (shared by all methods)."""
     processed_root = Path(processed_root or C.DATA_PROCESSED)
     src_name = C.TASKS[task]["source"]
@@ -152,23 +228,40 @@ def compute_split_indices(task: str, split_seed: int, processed_root: Path | Non
     if set(map(int, np.unique(y_t))) != expected_classes:
         raise ValueError(f"target classes do not match expected {sorted(expected_classes)}")
     rng = np.random.default_rng(split_seed)
-    s_tr, s_va = _split_by_class(y_s, C.N_SRC_TRAIN, C.N_SRC_VAL, rng)
-    t_lab, t_unl, t_te = _split_target(y_t, rng)
+    if split_strategy == "record_grouped":
+        src_records = load_record_ids(processed_root, src_name)
+        tgt_records = load_record_ids(processed_root, tgt_name)
+        source = _group_partition(y_s, src_records, (0.8, 0.2), ("train", "val"), rng)
+        target = _group_partition(
+            y_t, tgt_records, (0.1, 0.7, 0.2), ("labeled", "unlabeled", "test"), rng
+        )
+        s_tr, s_va = source["train"], source["val"]
+        t_lab, t_unl, t_te = target["labeled"], target["unlabeled"], target["test"]
+    elif split_strategy == "window_random":
+        s_tr, s_va = _split_by_class(y_s, C.N_SRC_TRAIN, C.N_SRC_VAL, rng)
+        t_lab, t_unl, t_te = _split_target(y_t, rng)
+    else:
+        raise ValueError(f"unknown split_strategy: {split_strategy}")
     splits = {
         "task": task,
         "split_seed": int(split_seed),
+        "split_strategy": split_strategy,
         "source_train_idx": s_tr.tolist(),
         "source_val_idx": s_va.tolist(),
         "target_labeled_idx": t_lab.tolist(),
         "target_unlabeled_idx": t_unl.tolist(),
         "target_test_idx": t_te.tolist(),
     }
-    _validate_split_indices(splits, y_s, y_t)
+    _validate_split_indices(splits, y_s, y_t, require_fixed_counts=split_strategy == "window_random")
     splits["actual_counts"] = _actual_split_counts(splits, y_s, y_t)
+    if split_strategy == "record_grouped":
+        splits["split_audit"] = _record_group_audit(splits, src_records, tgt_records)
     return splits
 
 
-def _validate_split_indices(splits: dict, y_s: np.ndarray, y_t: np.ndarray) -> None:
+def _validate_split_indices(
+    splits: dict, y_s: np.ndarray, y_t: np.ndarray, require_fixed_counts: bool = True
+) -> None:
     arrays = {
         key: np.asarray(splits[key], dtype=np.int64)
         for key in (
@@ -196,8 +289,10 @@ def _validate_split_indices(splits: dict, y_s: np.ndarray, y_t: np.ndarray) -> N
     for name, per_class in expected.items():
         labels = y_s[arrays[name]] if name.startswith("source") else y_t[arrays[name]]
         counts = np.bincount(labels.astype(np.int64), minlength=C.NUM_CLASSES)
-        if not np.all(counts == per_class):
+        if require_fixed_counts and not np.all(counts == per_class):
             raise ValueError(f"unexpected per-class counts in {name}: {counts.tolist()}")
+        if not require_fixed_counts and not np.all(counts > 0):
+            raise ValueError(f"empty class in grouped subset {name}: {counts.tolist()}")
 
 
 def _actual_split_counts(splits: dict, y_s: np.ndarray, y_t: np.ndarray) -> dict:
@@ -238,6 +333,7 @@ def load_target_test_raw(
     split_seed: int = C.SEED,
     seed: int | None = None,
     processed_root: Path | None = None,
+    split_strategy: str = "window_random",
 ):
     """Raw target-test windows (before normalization), same split as training."""
     split_seed = split_seed if seed is None else seed
@@ -246,7 +342,7 @@ def load_target_test_raw(
     processed_root = Path(processed_root or C.DATA_PROCESSED)
     tgt_name = C.TASKS[task]["target"]
     X_t, y_t = load_condition(processed_root, tgt_name)
-    indices = compute_split_indices(task, split_seed, processed_root)
+    indices = compute_split_indices(task, split_seed, processed_root, split_strategy=split_strategy)
     t_te = np.array(indices["target_test_idx"], dtype=np.int64)
     return X_t[t_te], y_t[t_te]
 
@@ -259,6 +355,7 @@ def build_dataloaders(
     processed_root: Path | None = None,
     logs_dir: Path | None = None,
     batch_size: int | None = None,
+    split_strategy: str = "window_random",
 ) -> DALoaders:
     """Build loaders. split_seed controls indices; train_seed controls shuffle/init."""
     if seed is not None:
@@ -276,7 +373,9 @@ def build_dataloaders(
     X_s, y_s = load_condition(processed_root, src_name)
     X_t, y_t = load_condition(processed_root, tgt_name)
 
-    split_indices = compute_split_indices(task, split_seed, processed_root)
+    split_indices = compute_split_indices(
+        task, split_seed, processed_root, split_strategy=split_strategy
+    )
     s_tr = np.array(split_indices["source_train_idx"], dtype=np.int64)
     s_va = np.array(split_indices["source_val_idx"], dtype=np.int64)
     t_lab = np.array(split_indices["target_labeled_idx"], dtype=np.int64)

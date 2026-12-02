@@ -5,7 +5,7 @@ This directory is the **single default location** for Paderborn bearing data use
 | Subfolder | Contents |
 | --- | --- |
 | `raw/` | Official `.mat` files from the Paderborn data centre |
-| `processed/` | Generated `X.npy` / `y.npy` per operating condition (shared preprocessing) |
+| `processed/` | Generated arrays plus raw-record provenance per operating condition |
 | `cwru/` | Optional CWRU auxiliary benchmark (not required for the main paper sweep) |
 
 Preprocessing is identical for the primary (`globalnorm`) and supplementary (`legacy`) protocols. Normalization differs only during training. See the [repository README](../README.md) for the full experimental design.
@@ -48,13 +48,14 @@ Build processed arrays once; both protocols reuse them:
 python main.py globalnorm preprocess
 ```
 
-Each condition folder under `processed/` must contain `X.npy` and `y.npy` before running experiments.
+Each condition folder under `processed/` must contain `X.npy`, `y.npy`, `bearing_id.npy`, `record_id.npy`, and `records.json` before running revision experiments. `record_id.npy` maps every window back to its source `.mat` measurement record. Sampling is capped per class without replacement; preprocessing never manufactures duplicate windows.
 
 ---
 
 ## Notes
 
 - Raw data and processed arrays are **not** redistributed with this repository.
-- Preprocess **once**; run `globalnorm` and `legacy` against the same `processed/` arrays.
+- Re-run preprocessing after updating from the historical code because old processed arrays do not contain record provenance.
+- The record-grouped main protocol prevents windows from one `.mat` record from crossing subsets.
 - Training outputs still live separately under `globalnorm/results/` and `legacy_per_window/results/`.
 - Fill `metadata/dataset_manifest.csv` on the data host if you need file-level SHA256 records.

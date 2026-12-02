@@ -1,12 +1,36 @@
 {
   "protocols": {
-    "globalnorm": "uda_srcval_globalnorm",
-    "legacy": "uda_srcval_per_window"
+    "primary": "uda_srcval_globalnorm_record_grouped",
+    "historical_globalnorm": "uda_srcval_globalnorm_window_random",
+    "historical_per_window": "uda_srcval_per_window"
   },
-  "suite": "main_multisplit",
-  "reported_results": {
+  "primary_suites": {
+    "main": {
+      "runs": 216,
+      "results": "results/record_grouped_main/all_runs_record_grouped_main.csv",
+      "summary": "results/record_grouped_main/tables/summary_record_grouped_main.csv"
+    },
+    "factorial": {
+      "runs": 72,
+      "results": "results/record_grouped_factorial/all_runs_record_grouped_factorial.csv",
+      "summary": "results/record_grouped_factorial/tables/summary_record_grouped_factorial.csv"
+    }
+  },
+  "analysis": {
+    "interaction_effects": "results/record_grouped_analysis/interaction_effects.csv",
+    "split_sensitivity": "results/record_grouped_analysis/split_sensitivity.csv"
+  },
+  "historical_results": {
     "globalnorm": "results/globalnorm/all_runs_main_multisplit.csv",
-    "legacy": "results/legacy/all_runs_main_multisplit.csv"
+    "per_window": "results/legacy/all_runs_main_multisplit.csv"
+  },
+  "audit_expectations": {
+    "split_strategy": "record_grouped",
+    "group_unit": "raw_measurement_record",
+    "record_overlap_detected": false,
+    "target_test_evaluations": 1,
+    "target_test_used_for_selection": false,
+    "selection_metric": "source_val_accuracy"
   },
   "data_policy": "Paderborn raw data and processed NPY arrays are not redistributed"
 }

@@ -210,25 +210,26 @@ def find_mat_files(raw_root: Path, bearing: str, condition: str) -> list[Path]:
     return sorted(set(files))
 
 
-def _balanced_sample(x: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
-    if len(x) >= n:
-        idx = rng.choice(len(x), size=n, replace=False)
-        return x[idx]
-    if len(x) == 0:
+def _sample_without_replacement(length: int, limit: int, rng: np.random.Generator) -> np.ndarray:
+    """Select at most ``limit`` windows without creating duplicate observations."""
+    if length <= 0:
         raise RuntimeError("no windows to sample")
-    extra = rng.choice(len(x), size=n - len(x), replace=True)
-    return np.concatenate([x, x[extra]], axis=0)
+    if length <= limit:
+        return np.arange(length, dtype=np.int64)
+    return rng.choice(length, size=limit, replace=False)
 
 
 def preprocess_condition(raw_root: Path, out_dir: Path, condition: str, seed: int = 42) -> dict:
     rng = np.random.default_rng(seed)
-    xs, ys, bids = [], [], []
+    xs, ys, bids, rids = [], [], [], []
     report = {"condition": condition, "bearings": {}}
 
     for bearing, label in C.CLASS_MAP.items():
         mats = find_mat_files(raw_root, bearing, condition)
         print(f"  {bearing}: {len(mats)} files", flush=True)
         windows = []
+        record_ids = []
+        record_manifest = []
         errors = []
         for i, m in enumerate(mats, 1):
             try:
@@ -236,6 +237,13 @@ def preprocess_condition(raw_root: Path, out_dir: Path, condition: str, seed: in
                 w = slice_windows(sig, C.WINDOW, C.HOP)
                 if len(w):
                     windows.append(w)
+                    record_id = f"{condition}/{bearing}/{m.relative_to(raw_root).as_posix()}"
+                    record_ids.append(np.asarray([record_id] * len(w), dtype=str))
+                    record_manifest.append({
+                        "record_id": record_id,
+                        "relative_path": m.relative_to(raw_root).as_posix(),
+                        "n_windows": int(len(w)),
+                    })
             except Exception as e:
                 errors.append(f"{m.name}: {e}")
                 print(f"    skip {m.name}: {e}", flush=True)
@@ -249,29 +257,40 @@ def preprocess_condition(raw_root: Path, out_dir: Path, condition: str, seed: in
                 f"errors={errors[:3]}"
             )
         all_w = np.concatenate(windows, axis=0)
-        sampled = _balanced_sample(all_w, C.SAMPLES_PER_CLASS, rng)
+        all_record_ids = np.concatenate(record_ids, axis=0)
+        keep = _sample_without_replacement(len(all_w), C.SAMPLES_PER_CLASS, rng)
+        sampled = all_w[keep]
+        sampled_record_ids = all_record_ids[keep]
         xs.append(sampled)
         ys.append(np.full(len(sampled), label, dtype=np.int64))
         bids.append(np.array([bearing] * len(sampled)))
+        rids.append(sampled_record_ids)
         report["bearings"][bearing] = {
             "n_files": len(mats),
             "n_windows_raw": int(all_w.shape[0]),
             "n_kept": int(sampled.shape[0]),
             "label": int(label),
+            "records": record_manifest,
+            "n_records_kept": int(len(np.unique(sampled_record_ids))),
         }
         print(f"    kept {sampled.shape[0]} / {all_w.shape[0]} windows", flush=True)
 
     X = np.concatenate(xs, axis=0)[:, None, :]  # [N, 1, 2048]
     y = np.concatenate(ys, axis=0)
     bearing_id = np.concatenate(bids, axis=0)
+    record_id = np.concatenate(rids, axis=0)
 
     perm = rng.permutation(len(X))
-    X, y, bearing_id = X[perm], y[perm], bearing_id[perm]
+    X, y, bearing_id, record_id = X[perm], y[perm], bearing_id[perm], record_id[perm]
 
     out_dir.mkdir(parents=True, exist_ok=True)
     np.save(out_dir / "X.npy", X)
     np.save(out_dir / "y.npy", y)
     np.save(out_dir / "bearing_id.npy", bearing_id)
+    np.save(out_dir / "record_id.npy", record_id)
+    (out_dir / "records.json").write_text(
+        json.dumps(report["bearings"], indent=2, ensure_ascii=True), encoding="utf-8"
+    )
     report["n_total"] = int(len(X))
     report["X_shape"] = list(X.shape)
     return report
@@ -289,11 +308,18 @@ def preprocess_all(raw_root: Path | None = None, processed_root: Path | None = N
     summary = {"raw_root": str(raw_root), "conditions": {}}
     for cond in C.CONDITIONS:
         out = processed_root / cond
-        x_path = out / "X.npy"
-        if x_path.exists():
-            print(f"\n=== Skip {cond} (already have {x_path}) ===", flush=True)
+        required = (
+            out / "X.npy",
+            out / "y.npy",
+            out / "bearing_id.npy",
+            out / "record_id.npy",
+            out / "records.json",
+        )
+        missing = [path.name for path in required if not path.exists()]
+        if not missing:
+            print(f"\n=== Skip {cond} (record-aware outputs already complete) ===", flush=True)
             continue
-        print(f"\n=== Preprocess {cond} ===", flush=True)
+        print(f"\n=== Preprocess {cond}; missing {missing} ===", flush=True)
         report = preprocess_condition(raw_root, out, cond, seed=C.SEED)
         summary["conditions"][cond] = report
         print(json.dumps(report["bearings"], indent=2, ensure_ascii=False), flush=True)

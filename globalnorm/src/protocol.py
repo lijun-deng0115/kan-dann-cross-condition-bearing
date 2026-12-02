@@ -17,6 +17,9 @@ NORMALIZATION = "source_train_global_zscore"
 
 VALID_EXPERIMENT_SUITES = (
     "main_multisplit",
+    "record_grouped_main",
+    "record_grouped_factorial",
+    "record_grouped_external",
     "fixed_split_stability",
     "kan_sensitivity",
     "single_run",
@@ -79,6 +82,7 @@ class RunConfig:
     # multi_split: vary split per train seed (8-seed main table); aggregate over train_seed
     # fixed_split: constant split_seed (stability/sensitivity); aggregate within same split_seed
     experiment_family: str = "multi_split"
+    split_strategy: str = "window_random"
 
     def __post_init__(self) -> None:
         if self.dataset != "paderborn":
@@ -90,19 +94,27 @@ class RunConfig:
             raise ValueError(
                 f"Unknown experiment_suite {self.experiment_suite!r}, choose from {VALID_EXPERIMENT_SUITES}"
             )
+        if self.split_strategy not in {"window_random", "record_grouped"}:
+            raise ValueError("split_strategy must be 'window_random' or 'record_grouped'")
 
     def matched_mlp_info(self) -> dict[str, Any]:
-        if self.method != "dann_mlp_matched":
+        target_by_method = {
+            "source_mlp_matched": "source_kan",
+            "dann_mlp_matched": "kan_dann",
+            "cdan_multilinear_mlp_matched": "cdan_multilinear_kan",
+        }
+        target_name = target_by_method.get(self.method)
+        if target_name is None:
             return {}
         from src.models import matched_mlp_param_info
 
         return matched_mlp_param_info(
-            C.NUM_CLASSES, self.kan_grid, self.kan_grid_head, self.kan_order
+            C.NUM_CLASSES, self.kan_grid, self.kan_grid_head, self.kan_order, target_name
         )
 
     def canonical_config(self) -> dict[str, Any]:
         info = self.matched_mlp_info()
-        return {
+        config = {
             "method": self.method,
             "dataset": self.dataset,
             "normalization": NORMALIZATION,
@@ -122,6 +134,12 @@ class RunConfig:
             "matched_hidden1": info.get("matched_hidden1"),
             "matched_hidden2": info.get("matched_hidden2"),
         }
+        # Preserve historical window-random fingerprints while making the new
+        # record-grouped protocol impossible to confuse with them.
+        if self.split_strategy == "record_grouped":
+            config["split_strategy"] = self.split_strategy
+            config["group_unit"] = "raw_measurement_record"
+        return config
 
     def config_fingerprint(self) -> str:
         raw = json.dumps(
@@ -165,6 +183,8 @@ class RunConfig:
             "protocol_version": self.protocol_version,
             "experiment_suite": self.experiment_suite,
             "experiment_family": self.experiment_family,
+            "split_strategy": self.split_strategy,
+            "group_unit": "raw_measurement_record" if self.split_strategy == "record_grouped" else "window",
             "kan_grid": int(self.kan_grid),
             "kan_grid_head": int(self.kan_grid_head),
             "kan_order": int(self.kan_order),
@@ -268,6 +288,9 @@ def build_summary(
         "target_precision": float(metrics["tgt_precision"]),
         "target_recall": float(metrics["tgt_recall"]),
         "target_f1": float(metrics["tgt_f1"]),
+        "target_confusion": metrics.get("tgt_confusion"),
+        "target_per_class_recall": metrics.get("tgt_per_class_recall"),
+        "target_per_class_support": metrics.get("tgt_per_class_support"),
         "parameter_count": int(param_count),
         "param_delta_vs_kan_dann_pct": param_delta_vs_kan_dann,
         "split_counts": split_counts(),
@@ -311,6 +334,7 @@ def validate_run_metrics(record: dict[str, Any], require_checkpoint: bool = True
         weight_decay=float(record["weight_decay"]),
         batch_size=int(record["batch_size"]),
         patience=int(record["patience"]),
+        split_strategy=record.get("split_strategy", "window_random"),
     )
     if record["config_fingerprint"] != cfg.config_fingerprint():
         raise ValueError("Run record config_fingerprint does not match its metadata")
@@ -336,11 +360,16 @@ def validate_run_metrics(record: dict[str, Any], require_checkpoint: bool = True
         "actual_n_target_unlabeled": "n_tgt_unlabeled_total",
         "actual_n_target_test": "n_tgt_test_total",
     }
-    for actual_key, expected_key in count_pairs.items():
-        if int(actual.get(actual_key, -1)) != int(expected[expected_key]):
-            raise ValueError(
-                f"Split count mismatch for {actual_key}: "
-                f"actual={actual.get(actual_key)}, expected={expected[expected_key]}"
-            )
+    if cfg.split_strategy == "window_random":
+        for actual_key, expected_key in count_pairs.items():
+            if int(actual.get(actual_key, -1)) != int(expected[expected_key]):
+                raise ValueError(
+                    f"Split count mismatch for {actual_key}: "
+                    f"actual={actual.get(actual_key)}, expected={expected[expected_key]}"
+                )
+    else:
+        for actual_key in count_pairs:
+            if int(actual.get(actual_key, 0)) <= 0:
+                raise ValueError(f"Grouped split is empty: {actual_key}")
     if require_checkpoint and not Path(record.get("checkpoint", "")).exists():
         raise ValueError(f"Missing checkpoint: {record.get('checkpoint')}")

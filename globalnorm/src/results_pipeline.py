@@ -151,7 +151,10 @@ def json_safe_value(value):
 
 
 def expected_seeds(experiment_suite: str) -> list[int]:
-    if experiment_suite == "main_multisplit":
+    if experiment_suite in {
+        "main_multisplit", "record_grouped_main", "record_grouped_factorial",
+        "record_grouped_external",
+    }:
         return list(C.PAPER_SEEDS)
     if experiment_suite == "fixed_split_stability":
         return list(C.STABILITY_TRAIN_SEEDS)

@@ -1,0 +1,78 @@
+# ---------------------------------------------------------------------------
+# Paderborn KAN-DANN — root .gitignore
+# Datasets and training artifacts stay out of git; published CSV summaries
+# under results/globalnorm and results/legacy are tracked.
+# ---------------------------------------------------------------------------
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local archives (do not ship)
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+# Torch / training checkpoints
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# Shared dataset (see data/.gitignore)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/README.md
+!data/.gitignore
+
+# Per-protocol experiment outputs (keep repo-root results/globalnorm|legacy CSVs)
+globalnorm/results/
+legacy_per_window/results/
+
+# Local-only drafts / LaTeX templates (not part of the public code release)
+其它/
+
+# Runtime and packaged artifacts
+*.pid
+*.log
+*.tar
+*.tar.gz
+*.zip
+*.pt
+*.pth
+*.ckpt
+*.onnx
+__pycache__/
+*.pyc
