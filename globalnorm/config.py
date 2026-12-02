@@ -118,27 +118,43 @@ KAN_SENSITIVITY_SEEDS = [42, 123, 456]
 ALL_METHODS = [
     "source_cnn",
     "source_kan",
+    "source_mlp_matched",
     "dann_fc",
     "dann_fc_ln",
     "dann_mlp_matched",
     "dann_tft",
     "cdan_concat",
     "cdan_multilinear",
+    "cdan_multilinear_kan",
+    "cdan_multilinear_mlp_matched",
     "deep_coral",
     "mcd",
     "kan_dann",
     "kan_no_grl",
 ]
 
-KAN_METHODS = {"source_kan", "kan_dann", "kan_no_grl"}
+KAN_METHODS = {"source_kan", "kan_dann", "kan_no_grl", "cdan_multilinear_kan"}
+
+# Controlled 2 (classifier) x 3 (alignment) matrix used in the revision.
+FACTORIAL_METHODS = [
+    "source_kan",
+    "source_mlp_matched",
+    "kan_dann",
+    "dann_mlp_matched",
+    "cdan_multilinear_kan",
+    "cdan_multilinear_mlp_matched",
+]
 
 METHOD_LABELS = {
     "source_kan": "Source-only KAN",
+    "source_mlp_matched": "Source-only matched MLP",
     "dann_fc": "DANN (FC)",
     "dann_fc_ln": "DANN (FC + LayerNorm)",
     "dann_mlp_matched": "DANN (matched MLP)",
     "cdan_concat": "CDAN (concat)",
     "cdan_multilinear": "CDAN (multilinear)",
+    "cdan_multilinear_kan": "CDAN (multilinear, KAN)",
+    "cdan_multilinear_mlp_matched": "CDAN (multilinear, matched MLP)",
     "deep_coral": "Deep CORAL",
     "kan_no_grl": "KAN + domain loss, no GRL",
     "kan_dann": "KAN-DANN",

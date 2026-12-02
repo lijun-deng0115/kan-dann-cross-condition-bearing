@@ -47,6 +47,30 @@ def _param_metadata(method: str, model, cfg: RunConfig) -> tuple[int, float | No
     return n, delta
 
 
+def _write_classwise_artifacts(summary: dict, json_path: Path) -> dict[str, str]:
+    artifact_dir = json_path.parent.parent / "classwise"
+    ensure_dirs(artifact_dir)
+    stem = json_path.stem
+    per_class_path = artifact_dir / f"{stem}__per_class.csv"
+    confusion_path = artifact_dir / f"{stem}__confusion.csv"
+    recalls = summary.get("target_per_class_recall") or []
+    supports = summary.get("target_per_class_support") or []
+    with open(per_class_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["class_id", "class_name", "recall", "support"])
+        for i, (recall, support) in enumerate(zip(recalls, supports)):
+            writer.writerow([i, C.CLASS_NAMES[i], float(recall), int(support)])
+    with open(confusion_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["true_class/predicted_class", *C.CLASS_NAMES])
+        for i, row in enumerate(summary.get("target_confusion") or []):
+            writer.writerow([C.CLASS_NAMES[i], *row])
+    return {
+        "target_per_class_csv": str(per_class_path),
+        "target_confusion_csv": str(confusion_path),
+    }
+
+
 def run_experiment(cfg: RunConfig, force_train: bool = False) -> dict:
     ckpt_path, json_path, csv_path = cfg.paths()
     if should_skip_run(json_path, cfg, ckpt_path, force_train):
@@ -65,6 +89,7 @@ def run_experiment(cfg: RunConfig, force_train: bool = False) -> dict:
         train_seed=cfg.train_seed,
         logs_dir=logs_dir,
         batch_size=cfg.batch_size,
+        split_strategy=cfg.split_strategy,
     )
     model = build_model(
         cfg.method,
@@ -150,7 +175,20 @@ def run_experiment(cfg: RunConfig, force_train: bool = False) -> dict:
         },
         actual_counts=loaders.split_indices["actual_counts"],
     )
-    if cfg.method == "dann_mlp_matched":
+    summary["split_audit"] = loaders.split_indices.get("split_audit", {})
+    summary["target_test_evaluations"] = 1
+    summary["selection_metric"] = "source_val_accuracy"
+    summary["target_test_used_for_selection"] = False
+    summary["grl_schedule"] = {
+        "name": C.LAMBDA_SCHEDULE,
+        "gamma": 10.0 if C.LAMBDA_SCHEDULE == "dann" else None,
+        "progress": "(epoch - 1) / maximum_epochs",
+        "tuned": False,
+    }
+    summary.update(_write_classwise_artifacts(summary, json_path))
+    if cfg.method in {
+        "dann_mlp_matched", "source_mlp_matched", "cdan_multilinear_mlp_matched"
+    }:
         summary["matched_mlp_info"] = matched_info
     if cfg.method == "deep_coral":
         summary["coral_weight"] = float(cfg.coral_weight)

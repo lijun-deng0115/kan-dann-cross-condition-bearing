@@ -76,6 +76,9 @@ def _finalize_best(model, loaders: DALoaders, device, best: dict, mcd: bool = Fa
         "tgt_precision": tgt["precision"],
         "tgt_recall": tgt["recall"],
         "tgt_f1": tgt["f1"],
+        "tgt_confusion": tgt.get("confusion"),
+        "tgt_per_class_recall": tgt.get("per_class_recall"),
+        "tgt_per_class_support": tgt.get("per_class_support"),
     }
     return {"epoch": best["epoch"], "state": best["state"], "metrics": metrics}
 

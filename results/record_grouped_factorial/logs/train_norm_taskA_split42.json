@@ -1,0 +1,13 @@
+{
+  "TRAIN_GLOBAL_MEAN": 0.004368813212170493,
+  "TRAIN_GLOBAL_STD": 0.41645885161264234,
+  "task": "A",
+  "split_seed": 42,
+  "seed": 42,
+  "n_train": 7154,
+  "shape": [
+    7154,
+    1,
+    2048
+  ]
+}

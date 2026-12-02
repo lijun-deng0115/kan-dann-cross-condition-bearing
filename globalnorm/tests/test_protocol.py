@@ -37,6 +37,11 @@ def _capture_results_before() -> None:
     _BEFORE_SNAPSHOT = _file_snapshot(RESULTS_ROOT)
 
 
+def setup_module() -> None:
+    """Capture the results tree before pytest executes this module."""
+    _capture_results_before()
+
+
 @contextmanager
 def _patched_results(tmp: Path):
     def _root(version=None):
@@ -63,15 +68,20 @@ def _make_synthetic_processed(tmp: Path, n_per_class: int = 80):
     for cond in C.CONDITIONS:
         d = tmp / cond
         d.mkdir(parents=True, exist_ok=True)
-        xs, ys = [], []
+        xs, ys, records = [], [], []
         for label in range(C.NUM_CLASSES):
             xs.append(np.random.randn(n_per_class, 1, C.WINDOW).astype(np.float32))
             ys.append(np.full(n_per_class, label, dtype=np.int64))
+            records.append(np.asarray([
+                f"{cond}/class{label}/record{i // 8}" for i in range(n_per_class)
+            ]))
         X = np.concatenate(xs)
         y = np.concatenate(ys)
+        record_id = np.concatenate(records)
         perm = np.random.default_rng(0).permutation(len(X))
         np.save(d / "X.npy", X[perm])
         np.save(d / "y.npy", y[perm])
+        np.save(d / "record_id.npy", record_id[perm])
 
 
 def _row(
@@ -158,6 +168,47 @@ def test_same_split_indices_all_methods():
         l1 = build_dataloaders("A", split_seed=42, train_seed=1, processed_root=tmp, logs_dir=logs)
         l2 = build_dataloaders("A", split_seed=42, train_seed=999, processed_root=tmp, logs_dir=logs)
         assert l1.split_indices == l2.split_indices
+
+
+def test_record_grouped_split_has_no_record_overlap():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        _make_synthetic_processed(tmp)
+        splits = compute_split_indices("A", 42, tmp, split_strategy="record_grouped")
+        assert splits["split_audit"]["record_overlap_detected"] is False
+        src = np.load(tmp / C.TASKS["A"]["source"] / "record_id.npy")
+        tgt = np.load(tmp / C.TASKS["A"]["target"] / "record_id.npy")
+        s_tr = set(src[splits["source_train_idx"]].tolist())
+        s_va = set(src[splits["source_val_idx"]].tolist())
+        assert not (s_tr & s_va)
+        target_sets = [
+            set(tgt[splits[key]].tolist())
+            for key in ("target_labeled_idx", "target_unlabeled_idx", "target_test_idx")
+        ]
+        assert not (target_sets[0] & target_sets[1])
+        assert not (target_sets[0] & target_sets[2])
+        assert not (target_sets[1] & target_sets[2])
+
+
+def test_record_grouped_split_requires_record_metadata():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        _make_synthetic_processed(tmp)
+        (tmp / C.TASKS["A"]["source"] / "record_id.npy").unlink()
+        try:
+            compute_split_indices("A", 42, tmp, split_strategy="record_grouped")
+        except FileNotFoundError as exc:
+            assert "record_id.npy" in str(exc)
+        else:
+            raise AssertionError("missing record metadata must be rejected")
+
+
+def test_factorial_models_build_with_expected_heads():
+    for method in (
+        "source_mlp_matched", "cdan_multilinear_kan", "cdan_multilinear_mlp_matched"
+    ):
+        model = build_model(method, C.NUM_CLASSES)
+        assert count_params(model) > 0
 
 
 def test_dann_step_no_target_labeled():
